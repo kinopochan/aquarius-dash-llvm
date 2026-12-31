@@ -1,0 +1,25 @@
+
+#ifndef ELF_RELOC
+#error "ELF_RELOC must be defined"
+#endif
+
+// The numbers of GNU binutils (include/elf/sh.h).
+ELF_RELOC(R_SH_NONE,       0)
+ELF_RELOC(R_SH_DIR32,      1)
+ELF_RELOC(R_SH_REL32,      2)
+ELF_RELOC(R_SH_DIR8WPN,    3)  // bt, bf
+ELF_RELOC(R_SH_IND12W,     4)  // bra, bsr
+ELF_RELOC(R_SH_DIR8WPL,    5)  // mov.l @(disp,pc), mova
+ELF_RELOC(R_SH_DIR8WPZ,    6)  // mov.w @(disp,pc)
+ELF_RELOC(R_SH_DIR8BP,     7)
+ELF_RELOC(R_SH_DIR8W,      8)
+ELF_RELOC(R_SH_DIR8L,      9)
+ELF_RELOC(R_SH_SWITCH16,  25)
+ELF_RELOC(R_SH_SWITCH32,  26)
+ELF_RELOC(R_SH_USES,      27)
+ELF_RELOC(R_SH_COUNT,     28)
+ELF_RELOC(R_SH_ALIGN,     29)
+ELF_RELOC(R_SH_CODE,      30)
+ELF_RELOC(R_SH_DATA,      31)
+ELF_RELOC(R_SH_LABEL,     32)
+ELF_RELOC(R_SH_SWITCH8,   33)

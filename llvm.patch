@@ -1,0 +1,664 @@
+diff --git a/clang/include/clang/Basic/Attr.td b/clang/include/clang/Basic/Attr.td
+index a1e02e147..c5b6ede0e 100644
+--- a/clang/include/clang/Basic/Attr.td
++++ b/clang/include/clang/Basic/Attr.td
+@@ -486,6 +486,7 @@ def TargetMips32 : TargetArch<["mips", "mipsel"]>;
+ def TargetAnyMips : TargetArch<["mips", "mipsel", "mips64", "mips64el"]>;
+ def TargetMSP430 : TargetArch<["msp430"]>;
+ def TargetM68k : TargetArch<["m68k"]>;
++def TargetSH : TargetArch<["sh"]>;
+ def TargetRISCV : TargetArch<["riscv32", "riscv64", "riscv32be", "riscv64be"]>;
+ def TargetX86 : TargetArch<["x86"]>;
+ def TargetX86_64 : TargetArch<["x86_64"]>;
+@@ -2273,6 +2274,13 @@ def M68kInterrupt : InheritableAttr, TargetSpecificAttr<TargetM68k> {
+   let Documentation = [Undocumented];
+ }
+ 
++def SHInterrupt : InheritableAttr, TargetSpecificAttr<TargetSH> {
++  let Spellings = [GCC<"interrupt_handler">];
++  let Subjects = SubjectList<[Function]>;
++  let Documentation = [Undocumented];
++  let SimpleHandler = 1;
++}
++
+ def Mode : Attr {
+   let Spellings = [GCC<"mode">];
+   let Subjects = SubjectList<[Var, Enum, TypedefName, Field], ErrorDiag>;
+diff --git a/clang/include/clang/Options/Options.td b/clang/include/clang/Options/Options.td
+index 44718600e..3b4333524 100644
+--- a/clang/include/clang/Options/Options.td
++++ b/clang/include/clang/Options/Options.td
+@@ -224,6 +224,8 @@ def m_hexagon_Features_HVX_Group : OptionGroup<"<hexagon features group>">,
+                                    Group<m_Group>, DocName<"Hexagon HVX">;
+ def m_m68k_Features_Group: OptionGroup<"<m68k features group>">,
+                            Group<m_Group>, DocName<"M68k">;
++def m_sh_Features_Group : OptionGroup<"<sh features group>">,
++                          Group<m_Group>, DocName<"SuperH">;
+ def m_mips_Features_Group : OptionGroup<"<mips features group>">,
+                             Group<m_Group>, DocName<"MIPS">;
+ def m_ppc_Features_Group : OptionGroup<"<ppc features group>">,
+@@ -7073,6 +7075,23 @@ foreach i = 0 ... 5 in
+     HelpText<"Reserve the I"#i#" register (SPARC only)">;
+ } // let Flags = [TargetSpecific]
+ 
++// SuperH flags. -m2, -m3 and -mb are the names that GCC uses.
++let Flags = [TargetSpecific] in {
++def m2_sh : Flag<["-"], "m2">, Group<m_Group>,
++  HelpText<"Generate code for the SH-2 (SuperH only, the default)">;
++def m3_sh : Flag<["-"], "m3">, Group<m_Group>,
++  HelpText<"SH-2 with the SHAD and SHLD instructions of the SH-3 (SuperH only)">;
++def mb_sh : Flag<["-"], "mb">, Group<m_Group>,
++  HelpText<"Big endian (SuperH only, the default)">;
++foreach f = ["div", "shad", "rotv", "cas"] in {
++  def m#f#_sh : Flag<["-"], "m"#f>, Group<m_sh_Features_Group>;
++  def mno_#f#_sh : Flag<["-"], "mno-"#f>, Group<m_sh_Features_Group>;
++}
++def mhobicom_fpu : Flag<["-"], "mhobicom-fpu">, Group<m_sh_Features_Group>,
++  HelpText<"Use the FPU of the hobicom without calls. No interrupt handler may use it (SuperH only)">;
++def mno_hobicom_fpu : Flag<["-"], "mno-hobicom-fpu">, Group<m_sh_Features_Group>;
++} // let Flags = [TargetSpecific]
++
+ // M68k features flags
+ let Flags = [TargetSpecific] in {
+ def m68000 : Flag<["-"], "m68000">, Group<m_m68k_Features_Group>;
+diff --git a/clang/lib/Basic/CMakeLists.txt b/clang/lib/Basic/CMakeLists.txt
+index 350c77696..411a512e1 100644
+--- a/clang/lib/Basic/CMakeLists.txt
++++ b/clang/lib/Basic/CMakeLists.txt
+@@ -104,6 +104,7 @@ add_clang_library(clangBasic
+   Targets/DirectX.cpp
+   Targets/Hexagon.cpp
+   Targets/Lanai.cpp
++  Targets/SH.cpp
+   Targets/LoongArch.cpp
+   Targets/M68k.cpp
+   Targets/MSP430.cpp
+diff --git a/clang/lib/Basic/Targets.cpp b/clang/lib/Basic/Targets.cpp
+index ed88ae717..a68dba752 100644
+--- a/clang/lib/Basic/Targets.cpp
++++ b/clang/lib/Basic/Targets.cpp
+@@ -23,6 +23,7 @@
+ #include "Targets/DirectX.h"
+ #include "Targets/Hexagon.h"
+ #include "Targets/Lanai.h"
++#include "Targets/SH.h"
+ #include "Targets/LoongArch.h"
+ #include "Targets/M68k.h"
+ #include "Targets/MSP430.h"
+@@ -132,6 +133,9 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+       return std::make_unique<H2TargetInfo<HexagonTargetInfo>>(Triple, Opts);
+     return std::make_unique<HexagonTargetInfo>(Triple, Opts);
+ 
++  case llvm::Triple::sh:
++    return std::make_unique<SHTargetInfo>(Triple, Opts);
++
+   case llvm::Triple::lanai:
+     return std::make_unique<LanaiTargetInfo>(Triple, Opts);
+ 
+diff --git a/clang/lib/CodeGen/CMakeLists.txt b/clang/lib/CodeGen/CMakeLists.txt
+index 75b2f5826..7161fe8cf 100644
+--- a/clang/lib/CodeGen/CMakeLists.txt
++++ b/clang/lib/CodeGen/CMakeLists.txt
+@@ -143,6 +143,7 @@ add_clang_library(clangCodeGen
+   Targets/DirectX.cpp
+   Targets/Hexagon.cpp
+   Targets/Lanai.cpp
++  Targets/SH.cpp
+   Targets/LoongArch.cpp
+   Targets/M68k.cpp
+   Targets/MSP430.cpp
+diff --git a/clang/lib/CodeGen/CodeGenModule.cpp b/clang/lib/CodeGen/CodeGenModule.cpp
+index 41049d851..39d6bc2ad 100644
+--- a/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -286,6 +286,8 @@ createTargetCodeGenInfo(CodeGenModule &CGM) {
+   }
+   case llvm::Triple::hexagon:
+     return createHexagonTargetCodeGenInfo(CGM);
++  case llvm::Triple::sh:
++    return createSHTargetCodeGenInfo(CGM);
+   case llvm::Triple::lanai:
+     return createLanaiTargetCodeGenInfo(CGM);
+   case llvm::Triple::r600:
+diff --git a/clang/lib/CodeGen/TargetInfo.h b/clang/lib/CodeGen/TargetInfo.h
+index 9405cf012..125ce3b60 100644
+--- a/clang/lib/CodeGen/TargetInfo.h
++++ b/clang/lib/CodeGen/TargetInfo.h
+@@ -516,6 +516,9 @@ createCSKYTargetCodeGenInfo(CodeGenModule &CGM, unsigned FLen);
+ std::unique_ptr<TargetCodeGenInfo>
+ createHexagonTargetCodeGenInfo(CodeGenModule &CGM);
+ 
++std::unique_ptr<TargetCodeGenInfo>
++createSHTargetCodeGenInfo(CodeGenModule &CGM);
++
+ std::unique_ptr<TargetCodeGenInfo>
+ createLanaiTargetCodeGenInfo(CodeGenModule &CGM);
+ 
+diff --git a/clang/lib/Driver/CMakeLists.txt b/clang/lib/Driver/CMakeLists.txt
+index 5fe10052d..9a2c7e2d4 100644
+--- a/clang/lib/Driver/CMakeLists.txt
++++ b/clang/lib/Driver/CMakeLists.txt
+@@ -81,6 +81,7 @@ add_clang_library(clangDriver
+   ToolChains/MipsLinux.cpp
+   ToolChains/MinGW.cpp
+   ToolChains/MSP430.cpp
++  ToolChains/SH.cpp
+   ToolChains/MSVC.cpp
+   ToolChains/NetBSD.cpp
+   ToolChains/OHOS.cpp
+diff --git a/clang/lib/Driver/Driver.cpp b/clang/lib/Driver/Driver.cpp
+index 165a1e2a6..3fb643439 100644
+--- a/clang/lib/Driver/Driver.cpp
++++ b/clang/lib/Driver/Driver.cpp
+@@ -31,6 +31,7 @@
+ #include "ToolChains/Hurd.h"
+ #include "ToolChains/LFILinux.h"
+ #include "ToolChains/Lanai.h"
++#include "ToolChains/SH.h"
+ #include "ToolChains/Linux.h"
+ #include "ToolChains/MSP430.h"
+ #include "ToolChains/MSVC.h"
+@@ -7208,6 +7209,9 @@ const ToolChain &Driver::getToolChain(const ArgList &Args,
+         TC = std::make_unique<toolchains::HexagonToolChain>(*this, Target,
+                                                              Args);
+         break;
++      case llvm::Triple::sh:
++        TC = std::make_unique<toolchains::SHToolChain>(*this, Target, Args);
++        break;
+       case llvm::Triple::lanai:
+         TC = std::make_unique<toolchains::LanaiToolChain>(*this, Target, Args);
+         break;
+diff --git a/clang/lib/Driver/ToolChains/CommonArgs.cpp b/clang/lib/Driver/ToolChains/CommonArgs.cpp
+index 2267d74ee..2ebc37175 100644
+--- a/clang/lib/Driver/ToolChains/CommonArgs.cpp
++++ b/clang/lib/Driver/ToolChains/CommonArgs.cpp
+@@ -22,6 +22,7 @@
+ #include "HIPAMD.h"
+ #include "Hexagon.h"
+ #include "MSP430.h"
++#include "SH.h"
+ #include "Solaris.h"
+ #include "ToolChains/Cuda.h"
+ #include "clang/Basic/CodeGenOptions.h"
+@@ -101,6 +102,7 @@ static bool useFramePointerForTargetByDefault(const llvm::opt::ArgList &Args,
+   case llvm::Triple::loongarch32:
+   case llvm::Triple::loongarch64:
+   case llvm::Triple::m68k:
++  case llvm::Triple::sh:
+   case llvm::Triple::mips64:
+   case llvm::Triple::mips64el:
+   case llvm::Triple::mips:
+@@ -754,6 +756,11 @@ std::string tools::getCPUName(const Driver &D, const ArgList &Args,
+   case llvm::Triple::m68k:
+     return m68k::getM68kTargetCPU(Args);
+ 
++  case llvm::Triple::sh:
++    if (const Arg *A = Args.getLastArg(options::OPT_mcpu_EQ))
++      return A->getValue();
++    return "sh2";
++
+   case llvm::Triple::mips:
+   case llvm::Triple::mipsel:
+   case llvm::Triple::mips64:
+@@ -910,6 +917,12 @@ void tools::getTargetFeatures(const Driver &D, const llvm::Triple &Triple,
+   case llvm::Triple::m68k:
+     m68k::getM68kTargetFeatures(D, Triple, Args, Features);
+     break;
++  case llvm::Triple::sh:
++    if (Args.hasArg(options::OPT_m3_sh))
++      Features.push_back("+shad");
++    handleTargetFeaturesGroup(D, Triple, Args, Features,
++                              options::OPT_m_sh_Features_Group);
++    break;
+   case llvm::Triple::msp430:
+     msp430::getMSP430TargetFeatures(D, Args, Features);
+     break;
+diff --git a/clang/test/Misc/pragma-attribute-supported-attributes-list.test b/clang/test/Misc/pragma-attribute-supported-attributes-list.test
+index 03b9a77ec..e0d84755f 100644
+--- a/clang/test/Misc/pragma-attribute-supported-attributes-list.test
++++ b/clang/test/Misc/pragma-attribute-supported-attributes-list.test
+@@ -196,6 +196,7 @@
+ // CHECK-NEXT: ReturnTypestate (SubjectMatchRule_function, SubjectMatchRule_variable_is_parameter)
+ // CHECK-NEXT: ReturnsNonNull (SubjectMatchRule_objc_method, SubjectMatchRule_function)
+ // CHECK-NEXT: ReturnsTwice (SubjectMatchRule_function)
++// CHECK-NEXT: SHInterrupt (SubjectMatchRule_function)
+ // CHECK-NEXT: SYCLExternal (SubjectMatchRule_function)
+ // CHECK-NEXT: SYCLKernelEntryPoint (SubjectMatchRule_function)
+ // CHECK-NEXT: SYCLSpecialClass (SubjectMatchRule_record)
+diff --git a/lld/ELF/CMakeLists.txt b/lld/ELF/CMakeLists.txt
+index e22897c27..547a183b0 100644
+--- a/lld/ELF/CMakeLists.txt
++++ b/lld/ELF/CMakeLists.txt
+@@ -32,6 +32,7 @@ add_lld_library(lldELF
+   Arch/PPC.cpp
+   Arch/PPC64.cpp
+   Arch/RISCV.cpp
++  Arch/SH.cpp
+   Arch/SPARCV9.cpp
+   Arch/SystemZ.cpp
+   Arch/X86.cpp
+diff --git a/lld/ELF/Driver.cpp b/lld/ELF/Driver.cpp
+index 7ec7dfcae..23b065d33 100644
+--- a/lld/ELF/Driver.cpp
++++ b/lld/ELF/Driver.cpp
+@@ -174,6 +174,7 @@ static std::tuple<ELFKind, uint16_t, uint8_t> parseEmulation(Ctx &ctx,
+           .Case("elf_iamcu", {ELF32LEKind, EM_IAMCU})
+           .Case("elf64_sparc", {ELF64BEKind, EM_SPARCV9})
+           .Case("msp430elf", {ELF32LEKind, EM_MSP430})
++          .Case("shelf", {ELF32BEKind, EM_SH})
+           .Case("elf64_amdgpu", {ELF64LEKind, EM_AMDGPU})
+           .Case("elf64loongarch", {ELF64LEKind, EM_LOONGARCH})
+           .Case("elf64_s390", {ELF64BEKind, EM_S390})
+diff --git a/lld/ELF/InputFiles.cpp b/lld/ELF/InputFiles.cpp
+index 2f544f0fe..4d5511dab 100644
+--- a/lld/ELF/InputFiles.cpp
++++ b/lld/ELF/InputFiles.cpp
+@@ -1766,6 +1766,8 @@ static uint16_t getBitcodeMachineKind(Ctx &ctx, StringRef path,
+     return EM_MIPS;
+   case Triple::msp430:
+     return EM_MSP430;
++  case Triple::sh:
++    return EM_SH;
+   case Triple::ppc:
+   case Triple::ppcle:
+     return EM_PPC;
+diff --git a/lld/ELF/ScriptParser.cpp b/lld/ELF/ScriptParser.cpp
+index 5383f3eed..461ef2042 100644
+--- a/lld/ELF/ScriptParser.cpp
++++ b/lld/ELF/ScriptParser.cpp
+@@ -484,6 +484,7 @@ static std::pair<ELFKind, uint16_t> parseBfdName(StringRef s) {
+       .Case("elf64-littleriscv", {ELF64LEKind, EM_RISCV})
+       .Case("elf64-sparc", {ELF64BEKind, EM_SPARCV9})
+       .Case("elf32-msp430", {ELF32LEKind, EM_MSP430})
++      .Cases({"elf32-sh", "elf32-shbig-linux"}, {ELF32BEKind, EM_SH})
+       .Case("elf32-loongarch", {ELF32LEKind, EM_LOONGARCH})
+       .Case("elf64-loongarch", {ELF64LEKind, EM_LOONGARCH})
+       .Case("elf64-s390", {ELF64BEKind, EM_S390})
+diff --git a/lld/ELF/Target.cpp b/lld/ELF/Target.cpp
+index 89e4dbeed..52f4c7e45 100644
+--- a/lld/ELF/Target.cpp
++++ b/lld/ELF/Target.cpp
+@@ -71,6 +71,8 @@ void elf::setTarget(Ctx &ctx) {
+     return setMipsTargetInfo(ctx);
+   case EM_MSP430:
+     return setMSP430TargetInfo(ctx);
++  case EM_SH:
++    return setSHTargetInfo(ctx);
+   case EM_PPC:
+     return setPPCTargetInfo(ctx);
+   case EM_PPC64:
+diff --git a/lld/ELF/Target.h b/lld/ELF/Target.h
+index 199f76e3f..de58084d4 100644
+--- a/lld/ELF/Target.h
++++ b/lld/ELF/Target.h
+@@ -211,6 +211,7 @@ void setAVRTargetInfo(Ctx &);
+ void setHexagonTargetInfo(Ctx &);
+ void setLoongArchTargetInfo(Ctx &);
+ void setMSP430TargetInfo(Ctx &);
++void setSHTargetInfo(Ctx &);
+ void setMipsTargetInfo(Ctx &);
+ void setPPC64TargetInfo(Ctx &);
+ void setPPCTargetInfo(Ctx &);
+diff --git a/llvm/include/llvm/BinaryFormat/ELF.h b/llvm/include/llvm/BinaryFormat/ELF.h
+index 72cded684..70c37435f 100644
+--- a/llvm/include/llvm/BinaryFormat/ELF.h
++++ b/llvm/include/llvm/BinaryFormat/ELF.h
+@@ -707,6 +707,17 @@ enum {
+ #include "ELFRelocs/Lanai.def"
+ };
+ 
++// ELF Relocation types for SuperH.
++enum {
++#include "ELFRelocs/SH.def"
++};
++
++// SuperH specific e_flags
++enum : unsigned {
++  EF_SH_MACH_MASK = 0x1f,
++  EF_SH2 = 2,
++};
++
+ // RISCV Specific e_flags
+ enum : unsigned {
+   EF_RISCV_RVC = 0x0001,
+diff --git a/llvm/include/llvm/IR/DataLayout.h b/llvm/include/llvm/IR/DataLayout.h
+index 934c83878..68a7f8d05 100644
+--- a/llvm/include/llvm/IR/DataLayout.h
++++ b/llvm/include/llvm/IR/DataLayout.h
+@@ -124,6 +124,7 @@ private:
+   enum ManglingModeT {
+     MM_None,
+     MM_ELF,
++    MM_ELFUnderscore, // ELF with a leading underscore (SuperH)
+     MM_MachO,
+     MM_WinCOFF,
+     MM_WinCOFFX86,
+@@ -298,6 +299,7 @@ public:
+     case MM_WinCOFF:
+     case MM_XCOFF:
+       return '\0';
++    case MM_ELFUnderscore:
+     case MM_MachO:
+     case MM_WinCOFFX86:
+       return '_';
+@@ -310,6 +312,7 @@ public:
+     case MM_None:
+       return "";
+     case MM_ELF:
++    case MM_ELFUnderscore:
+     case MM_WinCOFF:
+       return ".L";
+     case MM_GOFF:
+diff --git a/llvm/include/llvm/IR/RuntimeLibcalls.td b/llvm/include/llvm/IR/RuntimeLibcalls.td
+index 37bad559f..95bc27ac2 100644
+--- a/llvm/include/llvm/IR/RuntimeLibcalls.td
++++ b/llvm/include/llvm/IR/RuntimeLibcalls.td
+@@ -932,6 +932,7 @@ def __mulosi4 : RuntimeLibcallImpl<MULO_I32>;
+ def __divqi3 : RuntimeLibcallImpl<SDIV_I8>;
+ def __divhi3 : RuntimeLibcallImpl<SDIV_I16>;
+ def __divsi3 : RuntimeLibcallImpl<SDIV_I32>;
++def __sdivsi3 : RuntimeLibcallImpl<SDIV_I32>; // libgcc for SuperH
+ def __divdi3 : RuntimeLibcallImpl<SDIV_I64>;
+ def __divti3 : RuntimeLibcallImpl<SDIV_I128>;
+ 
+@@ -3583,6 +3584,14 @@ def isDefaultLibcallArch : RuntimeLibcallPredicate<[{
+ }]>;
+ 
+ 
++def isSH : RuntimeLibcallPredicate<[{TT.getArch() == Triple::sh}]>;
++
++// libgcc has no __modsi3 and no __umodsi3 here.
++def SHSystemLibrary
++    : SystemRuntimeLibrary<isSH,
++      (add (sub DefaultRuntimeLibcallImpls, __divsi3, __modsi3, __umodsi3),
++           __sdivsi3, __powisf2, __powidf2, DefaultStackProtector)>;
++
+ def isArch64Bit : RuntimeLibcallPredicate<[{TT.isArch64Bit()}]>;
+ def LegacyDefaultSystemLibrary
+     : SystemRuntimeLibrary<isDefaultLibcallArch,
+diff --git a/llvm/include/llvm/MC/MCELFObjectWriter.h b/llvm/include/llvm/MC/MCELFObjectWriter.h
+index c9b40489b..31c1443fc 100644
+--- a/llvm/include/llvm/MC/MCELFObjectWriter.h
++++ b/llvm/include/llvm/MC/MCELFObjectWriter.h
+@@ -92,6 +92,10 @@ public:
+     return false;
+   }
+ 
++  // The addend is in the section although there is a field for it in the
++  // relocation, where it is 0.
++  virtual bool isAddendInPlace(unsigned Type) const { return false; }
++
+   virtual void sortRelocs(std::vector<ELFRelocationEntry> &Relocs);
+ 
+   /// \name Accessors
+diff --git a/llvm/include/llvm/Object/ELFObjectFile.h b/llvm/include/llvm/Object/ELFObjectFile.h
+index 7b6348095..7835efbc9 100644
+--- a/llvm/include/llvm/Object/ELFObjectFile.h
++++ b/llvm/include/llvm/Object/ELFObjectFile.h
+@@ -1310,6 +1310,8 @@ StringRef ELFObjectFile<ELFT>::getFileFormatName() const {
+       return "elf32-avr";
+     case ELF::EM_HEXAGON:
+       return "elf32-hexagon";
++    case ELF::EM_SH:
++      return "elf32-sh";
+     case ELF::EM_LANAI:
+       return "elf32-lanai";
+     case ELF::EM_MIPS:
+@@ -1387,6 +1389,8 @@ template <class ELFT> Triple::ArchType ELFObjectFile<ELFT>::getArch() const {
+     return Triple::avr;
+   case ELF::EM_HEXAGON:
+     return Triple::hexagon;
++  case ELF::EM_SH:
++    return Triple::sh;
+   case ELF::EM_LANAI:
+     return Triple::lanai;
+   case ELF::EM_MIPS:
+diff --git a/llvm/include/llvm/TargetParser/Triple.h b/llvm/include/llvm/TargetParser/Triple.h
+index 2fb28cfda..3203b49b6 100644
+--- a/llvm/include/llvm/TargetParser/Triple.h
++++ b/llvm/include/llvm/TargetParser/Triple.h
+@@ -109,6 +109,7 @@ public:
+     kalimba,        // Kalimba: generic kalimba
+     shave,          // SHAVE: Movidius vector VLIW processors
+     lanai,          // Lanai: Lanai 32-bit
++    sh,             // SuperH: SH-2 (big endian)
+     wasm32,         // WebAssembly with 32-bit pointers
+     wasm64,         // WebAssembly with 64-bit pointers
+     renderscript32, // 32-bit RenderScript
+diff --git a/llvm/lib/IR/DataLayout.cpp b/llvm/lib/IR/DataLayout.cpp
+index 82b33887b..26c816aa7 100644
+--- a/llvm/lib/IR/DataLayout.cpp
++++ b/llvm/lib/IR/DataLayout.cpp
+@@ -655,6 +655,9 @@ Error DataLayout::parseSpecification(
+     case 'e':
+       ManglingMode = MM_ELF;
+       break;
++    case 'u':
++      ManglingMode = MM_ELFUnderscore;
++      break;
+     case 'l':
+       ManglingMode = MM_GOFF;
+       break;
+diff --git a/llvm/lib/MC/ELFObjectWriter.cpp b/llvm/lib/MC/ELFObjectWriter.cpp
+index f47bfdee4..f56ded765 100644
+--- a/llvm/lib/MC/ELFObjectWriter.cpp
++++ b/llvm/lib/MC/ELFObjectWriter.cpp
+@@ -1378,6 +1378,10 @@ void ELFObjectWriter::recordRelocation(const MCFragment &F,
+     SymA->setUsedInReloc();
+ 
+   FixedValue = usesRela(TO, Section) ? 0 : Addend;
++  if (TargetObjectWriter->isAddendInPlace(Type)) {
++    FixedValue = Addend;
++    Addend = 0;
++  }
+   Relocations[&Section].emplace_back(FixupOffset, SymA, Type, Addend);
+ }
+ 
+diff --git a/llvm/lib/Object/ELF.cpp b/llvm/lib/Object/ELF.cpp
+index f159fd82e..9d2563da2 100644
+--- a/llvm/lib/Object/ELF.cpp
++++ b/llvm/lib/Object/ELF.cpp
+@@ -90,6 +90,13 @@ StringRef llvm::object::getELFRelocationTypeName(uint32_t Machine,
+       break;
+     }
+     break;
++  case ELF::EM_SH:
++    switch (Type) {
++#include "llvm/BinaryFormat/ELFRelocs/SH.def"
++    default:
++      break;
++    }
++    break;
+   case ELF::EM_LANAI:
+     switch (Type) {
+ #include "llvm/BinaryFormat/ELFRelocs/Lanai.def"
+diff --git a/llvm/lib/Object/ELFObjectFile.cpp b/llvm/lib/Object/ELFObjectFile.cpp
+index bb400e13b..56a4fd031 100644
+--- a/llvm/lib/Object/ELFObjectFile.cpp
++++ b/llvm/lib/Object/ELFObjectFile.cpp
+@@ -411,6 +411,8 @@ std::optional<StringRef> ELFObjectFileBase::tryGetCPUName() const {
+     return StringRef("future");
+   case ELF::EM_BPF:
+     return StringRef("v4");
++  case ELF::EM_SH:
++    return StringRef("aquarius-dash"); // has all instructions
+   default:
+     return std::nullopt;
+   }
+diff --git a/llvm/lib/Object/RelocationResolver.cpp b/llvm/lib/Object/RelocationResolver.cpp
+index 284da566c..8022e16ee 100644
+--- a/llvm/lib/Object/RelocationResolver.cpp
++++ b/llvm/lib/Object/RelocationResolver.cpp
+@@ -382,6 +382,20 @@ static uint64_t resolveAVR(uint64_t Type, uint64_t Offset, uint64_t S,
+   }
+ }
+ 
++static bool supportsSH(uint64_t Type) {
++  return Type == ELF::R_SH_DIR32 || Type == ELF::R_SH_REL32;
++}
++
++static uint64_t resolveSH(uint64_t Type, uint64_t Offset, uint64_t S,
++                          uint64_t LocData, int64_t Addend) {
++  // GNU as puts the addend into the section.
++  if (Type == ELF::R_SH_DIR32)
++    return (S + Addend + LocData) & 0xFFFFFFFF;
++  if (Type == ELF::R_SH_REL32)
++    return (S + Addend + LocData - Offset) & 0xFFFFFFFF;
++  llvm_unreachable("Invalid relocation type");
++}
++
+ static bool supportsLanai(uint64_t Type) {
+   return Type == ELF::R_LANAI_32;
+ }
+@@ -863,6 +877,8 @@ getRelocationResolver(const ObjectFile &Obj) {
+       return {supportsAVR, resolveAVR};
+     case Triple::lanai:
+       return {supportsLanai, resolveLanai};
++    case Triple::sh:
++      return {supportsSH, resolveSH};
+     case Triple::loongarch32:
+       return {supportsLoongArch, resolveLoongArch};
+     case Triple::mipsel:
+@@ -920,8 +936,9 @@ uint64_t resolveRelocation(RelocationResolver Resolver, const RelocationRef &R,
+       if (GetRelSectionType() == ELF::SHT_RELA ||
+           GetRelSectionType() == ELF::SHT_CREL) {
+         Addend = getELFAddend(R);
+-        // LoongArch and RISCV relocations use both LocData and Addend.
+-        if (Obj->getArch() != Triple::loongarch32 &&
++        // LoongArch, RISCV and SH relocations use both LocData and Addend.
++        if (Obj->getArch() != Triple::sh &&
++            Obj->getArch() != Triple::loongarch32 &&
+             Obj->getArch() != Triple::loongarch64 &&
+             Obj->getArch() != Triple::riscv32 &&
+             Obj->getArch() != Triple::riscv64 &&
+diff --git a/llvm/lib/ObjectYAML/ELFYAML.cpp b/llvm/lib/ObjectYAML/ELFYAML.cpp
+index 0d742e34b..884be5dc9 100644
+--- a/llvm/lib/ObjectYAML/ELFYAML.cpp
++++ b/llvm/lib/ObjectYAML/ELFYAML.cpp
+@@ -890,6 +890,9 @@ void ScalarEnumerationTraits<ELFYAML::ELF_REL>::enumeration(
+   case ELF::EM_RISCV:
+ #include "llvm/BinaryFormat/ELFRelocs/RISCV.def"
+     break;
++  case ELF::EM_SH:
++#include "llvm/BinaryFormat/ELFRelocs/SH.def"
++    break;
+   case ELF::EM_LANAI:
+ #include "llvm/BinaryFormat/ELFRelocs/Lanai.def"
+     break;
+diff --git a/llvm/lib/TargetParser/TargetDataLayout.cpp b/llvm/lib/TargetParser/TargetDataLayout.cpp
+index a2125eeb8..8aa338332 100644
+--- a/llvm/lib/TargetParser/TargetDataLayout.cpp
++++ b/llvm/lib/TargetParser/TargetDataLayout.cpp
+@@ -497,6 +497,17 @@ static std::string computeSPIRVDataLayout(const Triple &TT) {
+          "v512:512-v1024:1024-n8:16:32:64-G1";
+ }
+ 
++static std::string computeSHDataLayout() {
++  return "E"        // Big endian
++         "-m:u"     // ELF, but C symbols start with an underscore
++         "-p:32:32" // 32-bit pointers
++         "-i64:32"  // nothing is aligned to more than 4 bytes
++         "-f64:32"
++         "-a:0:32"
++         "-n32"
++         "-S32";
++}
++
+ static std::string computeLanaiDataLayout() {
+   // Data layout (keep in sync with clang/lib/Basic/Targets.cpp)
+   return "E"        // Big endian
+@@ -644,6 +655,8 @@ std::string Triple::computeDataLayout(StringRef ABIName) const {
+     return computeSPIRVDataLayout(*this);
+   case Triple::lanai:
+     return computeLanaiDataLayout();
++  case Triple::sh:
++    return computeSHDataLayout();
+   case Triple::wasm32:
+   case Triple::wasm64:
+     return computeWebAssemblyDataLayout(*this);
+diff --git a/llvm/lib/TargetParser/Triple.cpp b/llvm/lib/TargetParser/Triple.cpp
+index 4cca24b52..220a93bd7 100644
+--- a/llvm/lib/TargetParser/Triple.cpp
++++ b/llvm/lib/TargetParser/Triple.cpp
+@@ -64,6 +64,8 @@ StringRef Triple::getArchTypeName(ArchType Kind) {
+     return "kalimba";
+   case lanai:
+     return "lanai";
++  case sh:
++    return "sh";
+   case loongarch32:
+     return "loongarch32";
+   case loongarch64:
+@@ -325,6 +327,8 @@ StringRef Triple::getArchTypePrefix(ArchType Kind) {
+     return "kalimba";
+   case lanai:
+     return "lanai";
++  case sh:
++    return "sh";
+   case shave:
+     return "shave";
+   case wasm32:
+@@ -715,6 +719,7 @@ Triple::ArchType Triple::getArchTypeForLLVMName(StringRef Name) {
+       .Case("spirv64", spirv64)
+       .Case("kalimba", kalimba)
+       .Case("lanai", lanai)
++      .Case("sh", sh)
+       .Case("shave", shave)
+       .Case("wasm32", wasm32)
+       .Case("wasm64", wasm64)
+@@ -865,6 +870,7 @@ Triple::ArchType Triple::parseArch(StringRef ArchName) {
+                  Triple::spirv64)
+           .StartsWith("kalimba", Triple::kalimba)
+           .Case("lanai", Triple::lanai)
++          .Cases({"sh", "sh2", "sheb", "sh2eb"}, Triple::sh)
+           .Case("renderscript32", Triple::renderscript32)
+           .Case("renderscript64", Triple::renderscript64)
+           .Case("shave", Triple::shave)
+@@ -1211,6 +1217,7 @@ static Triple::ObjectFormatType getDefaultFormat(const Triple &T) {
+   case Triple::hsail:
+   case Triple::kalimba:
+   case Triple::lanai:
++  case Triple::sh:
+   case Triple::loongarch32:
+   case Triple::loongarch64:
+   case Triple::m68k:
+@@ -1984,6 +1991,7 @@ unsigned Triple::getArchPointerBitWidth(llvm::Triple::ArchType Arch) {
+   case llvm::Triple::hsail:
+   case llvm::Triple::kalimba:
+   case llvm::Triple::lanai:
++  case llvm::Triple::sh:
+   case llvm::Triple::loongarch32:
+   case llvm::Triple::m68k:
+   case llvm::Triple::mips:
+@@ -2095,6 +2103,7 @@ Triple Triple::get32BitArchVariant() const {
+   case Triple::hsail:
+   case Triple::kalimba:
+   case Triple::lanai:
++  case Triple::sh:
+   case Triple::loongarch32:
+   case Triple::m68k:
+   case Triple::mips:
+@@ -2195,6 +2204,7 @@ Triple Triple::get64BitArchVariant() const {
+   case Triple::hexagon:
+   case Triple::kalimba:
+   case Triple::lanai:
++  case Triple::sh:
+   case Triple::m68k:
+   case Triple::msp430:
+   case Triple::r600:
+@@ -2395,6 +2405,7 @@ Triple Triple::getLittleEndianArchVariant() const {
+   switch (getArch()) {
+   case Triple::UnknownArch:
+   case Triple::lanai:
++  case Triple::sh:
+   case Triple::sparcv9:
+   case Triple::systemz:
+   case Triple::m68k:
+@@ -2723,6 +2734,7 @@ ExceptionHandling Triple::getDefaultExceptionHandling() const {
+   case Triple::csky:
+   case Triple::hexagon:
+   case Triple::lanai:
++  case Triple::sh:
+   case Triple::m68k:
+   case Triple::msp430:
+   case Triple::systemz:
