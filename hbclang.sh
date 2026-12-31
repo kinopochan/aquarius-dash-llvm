@@ -6,7 +6,7 @@
 #                                       割り込みを止めないので、ハンドラの中で float を使わないこと
 #                                       (SDK の -DFPU_NOLOCK と同じ約束。fpu_hw.S も止めない版で組む)
 #   HOBICOM_OPT="-Oz -DFOO" hbclang.sh ...   最適化や -D、-I (既定は -O2)
-#   HOBICOM_CPU=sh2 hbclang.sh ...      独自命令を使わない (既定は aquarius-dash)
+#   HOBICOM_CPU=sh2 hbclang.sh ...      Aquarius' で足した命令を使わない (既定は aquarius-dash)
 #   HOBICOM_LD=lld hbclang.sh ...       GNU ld の代わりに lld
 #   HOBICOM_SDK=/path                   SDK の場所 (既定は ~/hobicom-sdk)
 #

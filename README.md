@@ -1,9 +1,13 @@
 # aquarius-dash-llvm
 
-Clang and LLVM for the SH-2 and for [Aquarius'](https://github.com/kinopochan/aquarius-dash), an SH-2 compatible CPU
-for FPGAs with a few instructions of its own. The SuperH backend was written from scratch; clang and lld know the target too.
+Clang and LLVM for the SH-2 and for [Aquarius'](https://github.com/kinopochan/aquarius-dash) (aquarius-dash).
+The SuperH backend was written from scratch; clang and lld know the target too.
 
-SH-2 と、それに少し命令を足した FPGA 用の CPU [Aquarius'](https://github.com/kinopochan/aquarius-dash) のための Clang / LLVM です。SuperH のバックエンドを新しく書きました。([日本語の説明](#日本語))
+[Aquarius](https://opencores.org/projects/aquarius) is an SH-2 compatible CPU core by Thorn Aitch, published on OpenCores.
+Aquarius', with the prime, is our modified version of it. The extra instructions are in Aquarius' only, not in the original.
+
+SH-2 と [Aquarius'](https://github.com/kinopochan/aquarius-dash) (aquarius-dash) のための Clang / LLVM です。SuperH のバックエンドを新しく書きました。
+[Aquarius](https://opencores.org/projects/aquarius) は Thorn Aitch さんが OpenCores で公開している SH-2 互換の CPU コアで、それに手を入れて命令を足したのが Aquarius' (ダッシュ付き) です。([日本語の説明](#日本語))
 
 This repository holds only what we added. `build.sh` fetches the exact upstream LLVM commit and puts it together.
 
@@ -49,12 +53,12 @@ For the hobicom, with its SDK:
 
 | | |
 |---|---|
-| `-mcpu=sh2` | Plain SH-2 (the default) |
-| `-mcpu=aquarius-dash` | `divu divs shad shld rotlv rotrv cas.l` as well |
+| `-mcpu=sh2` | Plain SH-2, which is also right for the original Aquarius (the default) |
+| `-mcpu=aquarius-dash` | Also what Aquarius' adds: `divu divs` (division), `rotlv rotrv` (rotates by a variable), `shad shld` (shifts by a variable, from the SH-3), `cas.l` (compare and swap, from the J2) |
 | `-mdiv -mshad -mrotv -mcas` (`-mno-...`) | The same, one kind at a time |
 | `-mhobicom-fpu` | `float` through the registers of the hobicom's FPU, without calls |
 
-Ordinary C is enough to get the new instructions:
+Ordinary C is enough to get the added instructions:
 
 | C | |
 |---|---|
@@ -109,7 +113,8 @@ CORDIC is not used. Only what the SH-2 has: no SH-2A, SH-3 or SH-4.
 
 このリポジトリには、足した分だけを置いています。`build.sh` が LLVM の本家から決まった版を取ってきて、重ねて組みます。リンクには `sh-elf-gcc` を使うので、先に `sudo apt install gcc-sh-elf binutils-sh-elf` で入れてください。使い方は上のとおりです。
 
-- 割り算、可変量のシフトと回転、アトミックは、ふつうに C で書けば独自命令になります。`-mcpu=sh2` なら素の SH-2 用です
+- 割り算、可変量のシフトと回転、アトミックは、ふつうに C で書けば Aquarius' で足した命令になります (`-mcpu=aquarius-dash`)。割り算 `divu` `divs` と可変量の回転 `rotlv` `rotrv` は独自の命令、可変量のシフト `shad` `shld` は SH-3、`cas.l` は J2 にある命令です
+- `-mcpu=sh2` (既定) なら、足した命令を使いません。素の SH-2 や元の Aquarius 用です
 - ABI は `sh-elf-gcc -m2 -mb` と同じで、gcc の `.o` とそのまま混ぜられます
 - `-mhobicom-fpu` は、ほびこんの FPU を関数を通さずに直接使います。割り込みは止めないので、割り込みハンドラの中で `float` を使わないでください。タスクを切り替える OS は、FPU のレジスタも退避する必要があります
 - `a * b + c` を 1 回の丸めで計算するので、gcc と最後の桁が違うことがあります。`-ffp-contract=off` で揃います

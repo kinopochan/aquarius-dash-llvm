@@ -1,5 +1,5 @@
 // Ordinary C which becomes the instructions of Aquarius': see hello.dis after ./hbclang.sh hello examples/hello.c
-//   ふつうの C が独自命令になる例。HOBICOM_FPU=direct を付けると float も FPU を直接使う
+//   ふつうの C が Aquarius' で足した命令になる例。HOBICOM_FPU=direct を付けると float も FPU を直接使う
 #include <stdint.h>
 #include "iocs.h"
 
