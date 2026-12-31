@@ -15,7 +15,9 @@
 set -e
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SDK="${HOBICOM_SDK:-$HOME/hobicom-sdk}"
-CLANG="${HOBICOM_CLANG:-$HERE/llvm-project/build/bin/clang}"
+CLANG="$HERE/llvm-project/build/bin/clang"
+[ -x "$HERE/bin/clang" ] && CLANG="$HERE/bin/clang"      # 組み済みの配布物
+CLANG="${HOBICOM_CLANG:-$CLANG}"
 [ $# -ge 2 ] || { sed -n '4,13s/^# *//p' "$0" >&2; exit 1; }
 OUT="$1"; shift
 SYS=$(echo "$OUT" | tr a-z A-Z).SYS

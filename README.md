@@ -12,9 +12,22 @@ This repository holds only what we added. `build.sh` fetches the exact upstream 
 | `src/` | New files, laid out as in the LLVM tree. The backend is `src/llvm/lib/Target/SH/` |
 | `llvm.patch` | Changes to existing LLVM files |
 | `hbclang.sh` | Builds a program for the [hobicom](https://github.com/kinopochan/hobicom-sdk), the home-made computer around this CPU |
+| `release.sh` | Makes the archive for Releases |
 | `test/` | Test programs and random programs, checked against `sh-elf-gcc` on QEMU |
 
 Base: LLVM 23 development, commit `3b63f045b9a994e275d8fd186f2de96939c38378` (2026-06-12).
+
+## Get the built compiler
+
+For x86-64 Linux with glibc 2.38 or later (Ubuntu 24.04 and WSL2 with it are fine), take the archive from
+[Releases](https://github.com/kinopochan/aquarius-dash-llvm/releases). Linking needs `gcc-sh-elf` and `binutils-sh-elf`
+(Debian and Ubuntu have them). Nothing is installed; delete the directory to remove it.
+
+    tar xf aquarius-dash-llvm-*-linux-x86_64.tar.xz
+    cd aquarius-dash-llvm-*-linux-x86_64
+    bin/clang --target=sh-elf -mcpu=aquarius-dash -O2 -ffreestanding -c foo.c
+
+`hbclang.sh` works there too (see below).
 
 ## Build and try
 
@@ -92,7 +105,9 @@ CORDIC is not used. Only what the SH-2 has: no SH-2A, SH-3 or SH-4.
 
 ## 日本語
 
-足した分だけを置いています。`build.sh` が LLVM の本家から決まった版を取ってきて、重ねて組みます。リンクには `sh-elf-gcc` を使うので、先に `sudo apt install gcc-sh-elf binutils-sh-elf` で入れてください。使い方は上のとおりです。
+組み済みのコンパイラが [Releases](https://github.com/kinopochan/aquarius-dash-llvm/releases) にあります (Ubuntu 24.04 くらい新しい Linux 用。WSL2 でも使えます)。
+
+このリポジトリには、足した分だけを置いています。`build.sh` が LLVM の本家から決まった版を取ってきて、重ねて組みます。リンクには `sh-elf-gcc` を使うので、先に `sudo apt install gcc-sh-elf binutils-sh-elf` で入れてください。使い方は上のとおりです。
 
 - 割り算、可変量のシフトと回転、アトミックは、ふつうに C で書けば独自命令になります。`-mcpu=sh2` なら素の SH-2 用です
 - ABI は `sh-elf-gcc -m2 -mb` と同じで、gcc の `.o` とそのまま混ぜられます
